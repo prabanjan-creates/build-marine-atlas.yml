@@ -1,0 +1,109 @@
+name: Build Limzen Marine Atlas (from MarineSensitivity/atlas)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-atlas:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone official MarineSensitivity/atlas
+        run: |
+          git clone --depth 1 https://github.com/MarineSensitivity/atlas.git atlas-src
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Inject McLaren Theme, Limzen Branding & PWA Manifest
+        working-directory: atlas-src
+        run: |
+          # Create McLaren Papaya & Carbon override stylesheet
+          mkdir -p public
+          cat << 'EOF' > public/limzen-mclaren.css
+          :root, [data-theme="dark"], body {
+            --accent: #FF8000 !important;
+            --primary: #FF8000 !important;
+            --link: #47C7FC !important;
+            --bg: #090A0D !important;
+            --surface: #111318 !important;
+            --border: #2A303D !important;
+          }
+          body {
+            background-color: #090A0D !important;
+            color: #F3F4F6 !important;
+          }
+          header, nav, .topbar, .tool-rail {
+            background-color: #090A0D !important;
+            border-color: #FF8000 !important;
+          }
+          button[aria-pressed="true"], .active, .btn-primary {
+            background-color: #FF8000 !important;
+            color: #090A0D !important;
+            border-color: #FF8000 !important;
+          }
+          a { color: #47C7FC; }
+          EOF
+
+          # Create PWA manifest & Limzen icon
+          cat << 'EOF' > public/icon.svg
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+            <rect width="512" height="512" rx="108" fill="#090A0D"/>
+            <rect x="24" y="24" width="464" height="464" rx="92" fill="#111318" stroke="#FF8000" stroke-width="18"/>
+            <path d="M106 330 C170 182 309 128 416 149 C331 202 267 266 235 352 L160 352 C181 288 213 245 256 213 C202 235 160 277 139 330 Z" fill="#FF8000"/>
+            <path d="M288 352 C320 288 363 245 427 224 C384 266 363 309 352 352 Z" fill="#47C7FC"/>
+          </svg>
+          EOF
+
+          cat << 'EOF' > public/manifest.webmanifest
+          {
+            "name": "Limzen Marine Atlas",
+            "short_name": "Marine Atlas",
+            "start_url": "./",
+            "display": "standalone",
+            "background_color": "#090A0D",
+            "theme_color": "#FF8000",
+            "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+          }
+          EOF
+
+          # Link theme & manifest inside index.html
+          if [ -f index.html ]; then
+            sed -i 's|</head>|<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.svg"><link rel="stylesheet" href="limzen-mclaren.css"></head>|' index.html
+            sed -i 's|<title>[^<]*</title>|<title>LIMZEN // Marine Atlas (marineatlas.limzen.in)</title>|' index.html
+          fi
+
+      - name: Install Dependencies & Build Static Site
+        working-directory: atlas-src
+        run: |
+          if [ -f package.json ]; then
+            npm ci || npm install
+            npm run build
+          fi
+
+      - name: Package Cloudflare-Ready Site
+        run: |
+          if [ -d atlas-src/dist ]; then
+            OUT_DIR="atlas-src/dist"
+          elif [ -d atlas-src/build ]; then
+            OUT_DIR="atlas-src/build"
+          else
+            OUT_DIR="atlas-src"
+          fi
+          cp -f atlas-src/public/limzen-mclaren.css "$OUT_DIR/" 2>/dev/null || true
+          cp -f atlas-src/public/icon.svg "$OUT_DIR/" 2>/dev/null || true
+          cp -f atlas-src/public/manifest.webmanifest "$OUT_DIR/" 2>/dev/null || true
+          cd "$OUT_DIR"
+          zip -r "$GITHUB_WORKSPACE/marineatlas-limzen-in-dist.zip" .
+
+      - name: Upload Cloudflare Bundle Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: marineatlas-limzen-in-dist
+          path: marineatlas-limzen-in-dist.zip
